@@ -1,12 +1,13 @@
 """Compatibility checks for the GUI backend and protocol helpers from main."""
 
+import errno
 from pathlib import Path
 import socket
 from tempfile import TemporaryDirectory
 from threading import Event
 from time import monotonic, sleep
 import unittest
-from unittest.mock import patch
+from unittest.mock import call, patch
 import uuid
 
 from chat import ChatNode
@@ -86,6 +87,24 @@ class ChatIntegrationTests(unittest.TestCase):
                 return
             sleep(0.01)
         self.fail("Timed out waiting for the peer")
+
+    def test_listener_retries_only_busy_ports_and_advertises_bound_port(self):
+        node = ChatNode("Alice", 5001, 9999, "127.0.0.1", "127.255.255.255", ".", lambda _: None)
+        with patch("chat.socket.socket") as create, patch.object(node.discovery, "start"), patch.object(node, "_spawn"):
+            listener = create.return_value
+            listener.bind.side_effect = [OSError(errno.EADDRINUSE, "busy")] * 2 + [None]
+            listener.getsockname.return_value = ("127.0.0.1", 5003)
+            node.start()
+            self.assertEqual(listener.bind.call_args_list,
+                             [call(("127.0.0.1", port)) for port in (5001, 5002, 5003)])
+            self.assertEqual(node.port, 5003)
+            self.assertEqual(node.discovery.tcp_port, 5003)
+            listener.bind.reset_mock()
+            listener.bind.side_effect = OSError(errno.EADDRNOTAVAIL, "invalid interface")
+            with self.assertRaises(OSError) as caught:
+                node.start()
+            self.assertEqual(caught.exception.errno, errno.EADDRNOTAVAIL)
+            listener.bind.assert_called_once()
 
     def test_two_peers_chat_and_transfer_file(self):
         with TemporaryDirectory() as directory:

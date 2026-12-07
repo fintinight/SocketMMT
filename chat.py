@@ -3,6 +3,7 @@
 from collections import defaultdict
 from dataclasses import dataclass, field
 from pathlib import Path
+import errno
 import socket
 from threading import Event, Lock, Thread, current_thread
 from time import monotonic
@@ -51,7 +52,20 @@ class ChatNode:
     def start(self):
         listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         self._track(listener)
-        listener.bind((self.bind_ip, self.port))
+        port = self.port
+        while True:
+            try:
+                listener.bind((self.bind_ip, port))
+                break
+            except OSError as exc:
+                if exc.errno != errno.EADDRINUSE and getattr(exc, "winerror", None) != 10048:
+                    raise
+                if port == 65535:
+                    raise OSError(errno.EADDRINUSE,
+                                  f"No free TCP port from {self.port} through 65535") from exc
+                port += 1
+        self.port = listener.getsockname()[1]
+        self.discovery.tcp_port = self.port
         listener.listen(16)
         listener.settimeout(0.25)
         self.discovery.start()

@@ -129,7 +129,7 @@ def main(argv=None):
                     args.downloads, console.emit)
     try:
         node.start()
-        console.emit(f"{args.name} is listening on TCP {args.bind}:{args.port}. "
+        console.emit(f"{args.name} is listening on TCP {args.bind}:{node.port}. "
                      f"UDP discovery uses port {args.udp_port}. Type /help.")
         CommandLoop(node, console).run()
     except OSError as error:

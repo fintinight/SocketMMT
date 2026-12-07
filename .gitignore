@@ -2,7 +2,5 @@ __pycache__/
 *.pyc
 .venv/
 README.md
-test.py 
-test2.py 
 Bao_Cao_LAN_Chat.pdf
 LAN_Chat_Socket_Project.docx.pdf

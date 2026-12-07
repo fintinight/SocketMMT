@@ -5,10 +5,26 @@ import socket
 from threading import Event, Lock, Thread
 from time import monotonic
 
-from protocol import MAX_DATAGRAM, ProtocolError, decode, encode, identity, packet
+from protocol import (
+    BROADCAST_INTERVAL, DEFAULT_TCP_PORT, MAX_DATAGRAM, PEER_TIMEOUT,
+    ProtocolError, decode, encode, identity, packet, validate_port,
+)
 
-INTERVAL = 3
-EXPIRY = 10
+INTERVAL = BROADCAST_INTERVAL
+EXPIRY = PEER_TIMEOUT
+
+
+def find_free_port(start_port=DEFAULT_TCP_PORT):
+    """Find an available TCP port, preserving the helper introduced on main."""
+    start_port = validate_port(start_port)
+    for port in range(start_port, 65536):
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+            try:
+                sock.bind(("", port))
+                return port
+            except OSError:
+                continue
+    raise OSError("No available TCP port")
 
 
 @dataclass(frozen=True)

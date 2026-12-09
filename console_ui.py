@@ -1,0 +1,122 @@
+import os
+import sys
+import threading
+
+# thư viện đọc từng phím bấm trên Windows
+try:
+    import msvcrt
+    HAS_MSVCRT = True
+except ImportError:
+    HAS_MSVCRT = False
+
+# thư viện đọc từng phím bấm trên Linux/ MacOS
+try:
+    import termios
+    import tty
+    HAS_TERMIOS = True
+except ImportError:
+    HAS_TERMIOS = False
+
+
+class ConsoleUI:
+    def __init__(self, prompt="> "):
+        self.prompt = prompt
+        self._lock = threading.Lock()
+        self._buffer = []
+        self._reading = False
+        if os.name == "nt":
+            os.system("")  # hỗ trợ mã xóa dòng ANSI (dùng \033[K) trên Windows CMD
+
+    def _is_raw_tty(self):
+        return (HAS_MSVCRT or HAS_TERMIOS) and sys.stdin.isatty()
+
+    def _redraw(self):
+        sys.stdout.write(f"\r\033[K{self.prompt}{''.join(self._buffer)}")
+        sys.stdout.flush()
+
+    def set_prompt(self, prompt):
+        with self._lock:
+            self.prompt = prompt
+            if self._reading:
+                self._redraw()
+
+    def print_message(self, message):
+        # in thông báo mà không làm hỏng dòng người dùng đang gõ dở
+        with self._lock:
+            # nếu mà đang gõ và có thể đọc từng phím trong ternminal
+            if self._reading and self._is_raw_tty():
+                sys.stdout.write(f"\r\033[K{message}\n")
+                self._redraw()
+            else:
+                sys.stdout.write(f"{message}\n")
+                sys.stdout.flush()
+
+    # đọc 1 phím khi người dùng gõ vào trên linux/ mac
+    def _read_key_posix(self):
+        ch = sys.stdin.read(1)
+        # kiểm tra esc = /x1b
+        if ch == "\x1b" and sys.stdin.read(1) == "[":
+            sys.stdin.read(1)  # bỏ qua mã phím mũi tên trên Linux/M, bỏ ký tự thứ 3 khi gõ esc ( A, B, C, D)
+            return ""
+        return ch
+
+    def _read_loop(self, get_key):
+        while True:
+            ch = get_key()
+            if not ch:
+                continue
+            # xử lí các phím đặt biệt bằng cách tạo lỗi để thoát chương trình
+            # Ctrl + C
+            if ch == "\x03":
+                raise KeyboardInterrupt
+            # Ctrl + D / Ctrl + Z, mô phỏng hành vi hết luồng nhập của input (End of ìle)
+            if ch in ("\x04", "\x1a"):
+                raise EOFError
+            # Enter 
+            if ch in ("\r", "\n"):
+                with self._lock:
+                    line = "".join(self._buffer)
+                    self._buffer.clear()
+                    self._reading = False
+                    sys.stdout.write("\n")
+                    sys.stdout.flush()
+                return line
+            # backspace (trên Windows / linux/ macos)
+            if ch in ("\x08", "\x7f"):
+                with self._lock:
+                    if self._buffer:
+                        self._buffer.pop()
+                        self._redraw()
+            # bõ qua mã phụ của các phím đặt biệt trên Windows
+            elif HAS_MSVCRT and ch in ("\x00", "\xe0"):
+                msvcrt.getwch()
+            elif ch.isprintable():
+                with self._lock:
+                    self._buffer.append(ch)
+                    sys.stdout.write(ch)
+                    sys.stdout.flush()
+
+    def read_line(self):
+        if not self._is_raw_tty():
+            return input(self.prompt)
+        # khóa để bắt đầu thiết lập trạng thái đọc
+        with self._lock:
+            self._buffer.clear() 
+            self._reading = True
+            self._redraw()
+
+        try:
+            if HAS_MSVCRT:
+                return self._read_loop(msvcrt.getwch)
+            
+            fd = sys.stdin.fileno()
+            old = termios.tcgetattr(fd)
+            try:
+                tty.setcbreak(fd)
+                return self._read_loop(self._read_key_posix)
+            finally:
+                termios.tcsetattr(fd, termios.TCSADRAIN, old)
+        except Exception:
+            with self._lock:
+                self._reading = False
+            raise

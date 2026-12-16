@@ -1,4 +1,3 @@
-
 UDP_PORT = 9999
 BROADCAST_IP = "255.255.255.255"
 BROADCAST_INTERVAL = 3
@@ -7,7 +6,7 @@ DEFAULT_TCP_PORT = 5000
 BUFFER_SIZE = 4096
 MAX_HEADER_FIELD = 1024
 
-VALID_STATUS = ("online", "away", "offline")
+VALID_STATUS = ("online", "away")
 
 
 def validate_field(value):

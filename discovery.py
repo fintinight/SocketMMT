@@ -122,7 +122,8 @@ class Discovery:
 
     def send_hello(self):
         with self.lock:
-            if self.status == "offline":
+            # đang thoát thì không gửi HELLO sau GOODBYE nữa
+            if self.stop_event.is_set():
                 return
 
             packet = pack_hello(
@@ -188,10 +189,6 @@ class Discovery:
 
     def handle_hello(self, packet, ip):
         name = packet["name"]
-
-        if packet["status"] == "offline":
-            self.remove_peer(name, "offline", ip)
-            return
 
         info = {
             "ip": ip,
@@ -277,22 +274,11 @@ class Discovery:
             if not self.running:
                 return
 
-            try:
-                if status == "offline":
-                    self.send_goodbye()
-                else:
-                    packet = pack_hello(
-                        self.name,
-                        self.tcp_port,
-                        self.status
-                    )
-
-                    self.sender_sock.sendto(
-                        packet,
-                        (self.broadcast_ip, UDP_PORT)
-                    )
-            except OSError:
-                pass
+        # gửi ngay, không đợi chu kỳ 3s
+        try:
+            self.send_hello()
+        except OSError:
+            pass
 
     def get_peers(self):
         with self.lock:
@@ -317,8 +303,6 @@ class Discovery:
         self.stop_event.set()
 
         with self.lock:
-            self.status = "offline"
-
             try:
                 self.send_goodbye()
             except OSError:

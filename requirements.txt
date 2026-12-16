@@ -1,0 +1,6 @@
+# Console (lanchat.py) chi dung thu vien chuan cua Python (khong can cai goi ngoai).
+# Cac goi duoi day danh cho giao dien do hoa (GUI.py):
+
+customtkinter>=5.2.0
+# Tuy chon: ho tro hien thi emoji mau va xem truoc hinh anh trong GUI.py
+pillow>=10.0.0

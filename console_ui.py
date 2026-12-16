@@ -1,4 +1,5 @@
 import os
+import shutil
 import sys
 import threading
 
@@ -31,7 +32,10 @@ class ConsoleUI:
         return (HAS_MSVCRT or HAS_TERMIOS) and sys.stdin.isatty()
 
     def _redraw(self):
-        sys.stdout.write(f"\r\033[K{self.prompt}{''.join(self._buffer)}")
+        # chỉ hiện phần cuối vừa 1 dòng, vì \r\033[K không xóa được dòng đã bị xuống hàng
+        width = shutil.get_terminal_size().columns - len(self.prompt) - 1
+        visible = "".join(self._buffer)[-max(width, 1):]
+        sys.stdout.write(f"\r\033[K{self.prompt}{visible}")
         sys.stdout.flush()
 
     def set_prompt(self, prompt):
@@ -93,8 +97,7 @@ class ConsoleUI:
             elif ch.isprintable():
                 with self._lock:
                     self._buffer.append(ch)
-                    sys.stdout.write(ch)
-                    sys.stdout.flush()
+                    self._redraw()
 
     def read_line(self):
         if not self._is_raw_tty():

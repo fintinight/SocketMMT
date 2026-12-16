@@ -1,4 +1,3 @@
-
 import socket
 import threading
 import time
@@ -47,6 +46,7 @@ class Discovery:
 
         self.status = "online"
         self.peers = {}
+        self.warned = set()  # tên trùng đã cảnh báo rồi
         self.lock = threading.Lock()
 
         self.running = False
@@ -83,6 +83,13 @@ class Discovery:
             socket.SOL_SOCKET,
             socket.SO_REUSEADDR, 1
         )
+
+        # macOS/BSD cần thêm để nhiều instance cùng nghe 1 cổng UDP
+        if hasattr(socket, "SO_REUSEPORT"):
+            self.listener_sock.setsockopt(
+                socket.SOL_SOCKET,
+                socket.SO_REUSEPORT, 1
+            )
 
         try:
             self.listener_sock.bind(("", UDP_PORT))
@@ -175,7 +182,9 @@ class Discovery:
                 continue
 
             except OSError:
-                break
+                # vd gói quá lớn trên Windows: bỏ qua, chỉ thoát khi đang dừng
+                if self.stop_event.wait(0.1):
+                    break
 
     def handle_hello(self, packet, ip):
         name = packet["name"]
@@ -208,7 +217,14 @@ class Discovery:
             elif old["status"] != packet["status"]:
                 event = "status_changed"
 
-            if event != "duplicate_name":
+            # mỗi (tên, ip, port) trùng chỉ cảnh báo 1 lần, không lặp mỗi 3s
+            if event == "duplicate_name":
+                key = (name, ip, packet["port"])
+                if key in self.warned:
+                    event = None
+                else:
+                    self.warned.add(key)
+            else:
                 self.peers[name] = info
 
         if event:

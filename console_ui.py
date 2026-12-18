@@ -3,9 +3,12 @@ import shutil
 import sys
 import threading
 
-# thư viện đọc từng phím bấm trên Windows
+# Trên Windows, dùng msvcrt để lấy handle của cửa sổ Console.
 try:
     import msvcrt
+    import codecs
+    import ctypes
+    from ctypes import wintypes
     HAS_MSVCRT = True
 except ImportError:
     HAS_MSVCRT = False
@@ -47,7 +50,7 @@ class ConsoleUI:
     def print_message(self, message):
         # in thông báo mà không làm hỏng dòng người dùng đang gõ dở
         with self._lock:
-            # nếu mà đang gõ và có thể đọc từng phím trong ternminal
+            # nếu mà đang gõ và có thể đọc từng phím trong terminal
             if self._reading and self._is_raw_tty():
                 sys.stdout.write(f"\r\033[K{message}\n")
                 self._redraw()
@@ -60,23 +63,46 @@ class ConsoleUI:
         ch = sys.stdin.read(1)
         # kiểm tra esc = /x1b
         if ch == "\x1b" and sys.stdin.read(1) == "[":
-            sys.stdin.read(1)  # bỏ qua mã phím mũi tên trên Linux/M, bỏ ký tự thứ 3 khi gõ esc ( A, B, C, D)
+            sys.stdin.read(1)  # bỏ qua mã phím mũi tên trên Linux/macOS, bỏ ký tự thứ 3 khi gõ esc ( A, B, C, D)
             return ""
         return ch
+
+    def _read_line_windows(self):
+        # ReadConsoleW trả thẳng ký tự Unicode nên "à" (\xe0) không bị nhầm với phím đặc biệt
+        k32 = ctypes.windll.kernel32
+        handle = wintypes.HANDLE(msvcrt.get_osfhandle(sys.stdin.fileno()))
+        old_mode = wintypes.DWORD()
+        k32.GetConsoleMode(handle, ctypes.byref(old_mode))
+        # tắt PROCESSED_INPUT | LINE_INPUT | ECHO_INPUT | VIRTUAL_TERMINAL_INPUT
+        k32.SetConsoleMode(handle, old_mode.value & ~0x0207)
+
+        unit, count = ctypes.c_uint16(), wintypes.DWORD()
+        decoder = codecs.getincrementaldecoder("utf-16-le")(errors="replace")
+
+        def read_key():
+            ok = k32.ReadConsoleW(handle, ctypes.byref(unit), 1, ctypes.byref(count), None)
+            if not ok or not count.value:
+                raise EOFError
+            return decoder.decode(bytes(unit))
+
+        try:
+            return self._read_loop(read_key)
+        finally:
+            k32.SetConsoleMode(handle, old_mode.value)
 
     def _read_loop(self, get_key):
         while True:
             ch = get_key()
             if not ch:
                 continue
-            # xử lí các phím đặt biệt bằng cách tạo lỗi để thoát chương trình
+            # xử lí các phím đặc biệt bằng cách tạo lỗi để thoát chương trình
             # Ctrl + C
             if ch == "\x03":
                 raise KeyboardInterrupt
-            # Ctrl + D / Ctrl + Z, mô phỏng hành vi hết luồng nhập của input (End of ìle)
+            # Ctrl + D / Ctrl + Z, mô phỏng hành vi hết luồng nhập của input (End of file)
             if ch in ("\x04", "\x1a"):
                 raise EOFError
-            # Enter 
+            # Enter
             if ch in ("\r", "\n"):
                 with self._lock:
                     line = "".join(self._buffer)
@@ -91,9 +117,6 @@ class ConsoleUI:
                     if self._buffer:
                         self._buffer.pop()
                         self._redraw()
-            # bõ qua mã phụ của các phím đặt biệt trên Windows
-            elif HAS_MSVCRT and ch in ("\x00", "\xe0"):
-                msvcrt.getwch()
             elif ch.isprintable():
                 with self._lock:
                     self._buffer.append(ch)
@@ -104,14 +127,14 @@ class ConsoleUI:
             return input(self.prompt)
         # khóa để bắt đầu thiết lập trạng thái đọc
         with self._lock:
-            self._buffer.clear() 
+            self._buffer.clear()
             self._reading = True
             self._redraw()
 
         try:
             if HAS_MSVCRT:
-                return self._read_loop(msvcrt.getwch)
-            
+                return self._read_line_windows()
+
             fd = sys.stdin.fileno()
             old = termios.tcgetattr(fd)
             try:
@@ -119,7 +142,6 @@ class ConsoleUI:
                 return self._read_loop(self._read_key_posix)
             finally:
                 termios.tcsetattr(fd, termios.TCSADRAIN, old)
-        except Exception:
+        finally:
             with self._lock:
                 self._reading = False
-            raise
